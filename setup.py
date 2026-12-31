@@ -7,12 +7,12 @@ from setuptools import setup, find_packages
 
 setup(
     name="v2x-gateway-simulator",
-    version="0.2.0",
+    version="0.3.0",
     description="DSRC ↔ LTE-C-V2X Communication Simulator (Python, Windows)",
     author="V2X Research",
     python_requires=">=3.11",
     package_dir={"": "src", "certificates": "certificates", "asn1": "asn1"},
-    package_data={"asn1": ["*.asn"], "simulation": ["*.html"]},
+    package_data={"asn1": ["*.asn"], "simulation": ["*.html","*.js"]},
     packages=find_packages(where="src") + ["certificates", "asn1"],
     install_requires=[
         "cryptography>=42.0.0",

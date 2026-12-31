@@ -99,6 +99,8 @@ class DSRCStack:
         elev_m: float = 0.0,
         current_time_ms: Optional[int] = None,
         include_full_cert: bool = False,
+        simulation_event: str = "normal",
+        accel_lon_mps2: float = 0.0,
     ) -> Tuple[bytes, BasicSafetyMessage, Ieee1609Dot2Data, float]:
         """Execute complete outbound transmission pipeline:
         BSM -> UPER -> 1609.2 Sign -> WSMP -> 802.11p Frame -> MAC Enqueue -> PHY Airtime.
@@ -116,6 +118,8 @@ class DSRCStack:
             heading_deg=heading_deg,
             elev_m=elev_m,
             sec_mark=now_ms % 60_000,
+            simulation_event=simulation_event,
+            accel_lon_mps2=accel_lon_mps2,
         )
 
         # 2. Security: Sign with active pseudonym certificate

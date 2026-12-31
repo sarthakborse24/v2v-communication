@@ -24,17 +24,55 @@ nav{padding:13px 16px;background:white;color:#203449}nav input{flex:1;min-width:
 #detail{padding:0 16px 13px;background:white;color:#53657b;font-size:12px}footer{color:#687b93;font-size:12px;padding:4px 0 24px}
 @media(max-width:990px){.workspace{grid-template-columns:1fr}form label{flex-basis:20%}.metrics{grid-template-columns:1fr 1fr}.bottom{grid-template-columns:1fr}}
 @media(max-width:560px){header{height:auto;padding:12px 4%}h1{font-size:16px;margin:0}header .tools{gap:6px}article{padding:12px}strong{font-size:23px}form{gap:9px}.metrics{gap:9px}form label{flex-basis:29%}.key{gap:8px}nav{gap:7px}#map .line{gap:6px}nav input{order:5;flex-basis:100%}}
+[hidden]{display:none!important}
+#safetyControls{display:flex;gap:14px;flex-wrap:wrap;flex:1 0 100%;border-top:1px solid #edf1f5;padding-top:12px;align-items:end}
+#safetyControls label:first-child{min-width:160px}
+#safetyPanel{margin:16px 0}
+#safetyPanel .workspace{grid-template-columns:minmax(0,1.8fr) minmax(310px,1fr)}
+#scene{background:#102436;color:#fff}#scene small{color:#b3c9dc}
+#traffic{height:238px;cursor:pointer}#speedChart{height:188px}
+#incident{font-size:13px;color:#67e7c0}#incident.hit{color:#ffb39d}
+#roster{max-height:320px;overflow:auto;padding:0 10px 10px}
+.car{border:none;display:grid;grid-template-columns:58px 1fr 54px;gap:8px;width:100%;padding:9px 10px;text-align:left;align-items:center;background:white;color:#243b54;font-weight:500;border-radius:6px}
+.car.active{background:#e8f4f2;box-shadow:inset 3px 0 #087663}
+.car b{text-align:right;font-size:17px}.car small{font-size:10px;display:block}.car em{display:block;background:#e4eaf0;height:4px;margin-top:5px;border-radius:6px}.car em i{display:block;height:4px}
+#trace{padding:0 18px 12px;color:#56687b;font-size:13px;line-height:1.8}
+#outcomes{overflow:auto;font-size:13px}#outcomes th,#outcomes td{padding:10px 12px}
+#scene nav{margin-top:4px}#focus{padding:0 16px 13px;background:white;color:#53657b;font-size:12px}
+#study{color:#116457}#jump{font-size:12px}
+#networkTitle{font-weight:600;color:#506178;margin-top:24px}
+@media(max-width:990px){#safetyPanel .workspace{grid-template-columns:1fr}}
 </style>
 <header><h1><svg viewBox="0 0 36 36" fill="none"><rect width="36" height="36" fill="#116457" rx="10"/><path d="m7 11 6 15 6-15 7 15m-6-8h9" stroke="white" stroke-width="2.8" stroke-linejoin="round"/></svg>V2X <b>Traffic lab</b></h1><div class="tools"><span id="status">Ready</span><button id="export" disabled>↓ Export JSON</button></div></header>
 <main><form id="settings">
-<label>Scenario<select id="scenario"><option value="highway">Highway</option><option value="intersection">Intersection</option><option value="congestion">Congestion</option><option value="braking">Braking</option><option value="outage">Gateway outage</option></select></label>
-<label>Vehicles<input id="vehicles" type="number" min="2" max="60" value="12" required></label>
+<label>Scenario<select id="scenario"><option value="accident">Accident response</option><option value="highway">Highway</option><option value="intersection">Intersection</option><option value="congestion">Congestion</option><option value="braking">Braking</option><option value="outage">Gateway outage</option></select></label>
+<label>Vehicles<input id="vehicles" type="number" min="2" max="60" value="6" required></label>
 <label>DSRC %<input id="share" type="number" min="0" max="100" value="50" required></label>
-<label>Seconds<input id="duration" type="number" min="1" max="60" value="10" required></label>
+<label>Seconds<input id="duration" type="number" min="1" max="60" value="27" required></label>
 <label>Seed<input id="seed" type="number" min="0" max="2147483647" value="42" required></label>
 <label>Gateway<select id="gateway"><option>On</option><option>Off</option></select></label>
 <label>Interference<select id="interference"><option>On</option><option>Off</option></select></label>
-<button id="run">▶ Run simulation</button></form>
+<button id="run">▶ Run simulation</button>
+<div id="safetyControls">
+<label>Response<select id="response"><option value="cooperative">V2X + auto brake</option><option value="warning">Driver warning</option><option value="local">Local sensing</option></select></label>
+<label>Impact at (s)<input id="impact" type="number" min="0.1" max="59.9" step="0.1" value="2" required></label>
+<label>Initial km/h<input id="speed" type="number" min="10" max="130" value="90" required></label>
+<label>Spacing (m)<input id="spacing" type="number" min="12" max="150" value="60" required></label>
+<button type="button" id="study">Compare 3 modes</button></div></form>
+<div id="safetyPanel" hidden>
+<div class="workspace">
+<section id="scene"><div class="line"><span id="modeName">Accident response</span><span id="incident"></span></div>
+<canvas id="traffic" aria-label="Simulated vehicle speeds and incident location"></canvas>
+<div class="line"><small id="counts"></small><button id="jump" style="color:#17394e">↺ Replay impact</button></div>
+<div id="controlsSlot"></div><div id="focus"></div></section>
+<section><div class="line">Vehicle speeds <small>km/h</small></div><div id="roster"></div></section>
+</div>
+<div class="bottom">
+<section><div class="line"><span id="chartTitle">Speed history</span><small>km/h</small></div><canvas id="speedChart"></canvas><div id="trace"></div></section>
+<section><div class="line">Response comparison <small id="studyNote">Same starting conditions</small></div>
+<div id="outcomes"></div><div class="line"><small>Secondary impacts exclude the initial crash. The simulation assumes a shorter driver reaction delay after a warning. Full braking requires local sensing.</small></div></section>
+</div><div id="networkTitle">Network diagnostics</div>
+</div>
 <div class="metrics">
 <article><small>Fleet delivery ratio</small><strong id="pdr">—</strong><small id="accepted">All receiver opportunities</small></article>
 <article><small>Decoded packets</small><strong id="ok">—</strong><small id="cross">Across both technologies</small></article>
@@ -44,7 +82,7 @@ nav{padding:13px 16px;background:white;color:#203449}nav input{flex:1;min-width:
 <div class="workspace"><section id="map">
 <div class="line"><span id="name">Road view</span><div class="key"><span><i style="--color:#61bbff"></i>DSRC</span><span><i style="--color:#ffb056"></i>C-V2X</span><span><i style="--color:#53dfc2"></i>Gateway</span></div></div>
 <canvas id="road" aria-label="Vehicle and gateway positions"></canvas>
-<nav><button id="play">Pause</button><button id="reset">↺ Reset</button><input type="range" id="seek" min="0" value="0" max="0" step="any" aria-label="Simulation time"><span id="clock">0.00 s</span><select id="rate" aria-label="Playback speed"><option>0.25×</option><option>0.5×</option><option selected>1×</option><option>2×</option><option>5×</option></select></nav>
+<div id="navHome"></div><nav id="playback"><button id="play">Pause</button><button id="reset">↺ Reset</button><input type="range" id="seek" min="0" value="0" max="0" step="any" aria-label="Simulation time"><span id="clock">0.00 s</span><select id="rate" aria-label="Playback speed"><option>0.25×</option><option>0.5×</option><option selected>1×</option><option>2×</option><option>5×</option></select></nav>
 <div id="detail">Select a vehicle to inspect its position, speed and radio.</div></section>
 <section><div class="line">Recent packets <small>Sample</small></div><div id="feed"></div></section></div>
 <div class="bottom"><section><div class="line">Delivery over time <small>Cumulative PDR</small></div><canvas id="chart"></canvas></section><section><div class="line">Why delivery failed <small id="lost"></small></div><div id="loss"></div></section></div>
@@ -82,8 +120,9 @@ function road(f){
  if(!urban&&meta.fleet.length<=18){c.fillStyle='#d3deec';c.textAlign='center';c.fillText(String(i+1).padStart(2,'0'),x,y-10)}});
  if(selected>=0){let [x,y,s]=f.positions[selected];set('detail',meta.fleet[selected].join(' · ')+' · '+x+' m east, '+y+' m north · '+(s*3.6).toFixed(1)+' km/h')}
 }
+/*SAFETY_VIEW*/
 function draw(i){
- idx=i;let f=frames[i];road(f);if(!f)return;
+ idx=i;let f=frames[i];road(f);if(!f)return;if(f.safety)showSafety(f,i);
  set('pdr',f.attempts?pct(f).toFixed(1)+'%':'—');set('accepted',fmt(f.attempts)+' opportunities');set('ok',fmt(f.ok));set('cross',fmt(f.cross)+' via gateway');set('delay',f.ok?f.delay.toFixed(2)+' ms':'—');set('forwarded',fmt(f.forwarded));set('tx',fmt(f.tx)+' broadcasts');
  set('lost',fmt(f.attempts-f.ok)+' total');
  $('loss').innerHTML=Object.entries(f.failures).sort((a,b)=>b[1]-a[1]).map(([k,v])=>'<div>'+human(k)+'<span>'+fmt(v)+'</span><progress max="'+(f.attempts-f.ok)+'" value="'+v+'"></progress></div>').join('')||'No losses recorded';
@@ -95,8 +134,8 @@ function draw(i){
 }
 function accept(x){
  if(x.error)throw Error(x.error);
- if(x.settings){meta=x;set('name',x.settings.scenario.toUpperCase()+'  /  '+x.fleet.length+' vehicles');return}
- frames.push(x);$('seek').max=x.time;if(x.done)$('export').disabled=false;
+ if(x.settings){meta=x;setupView(x);set('name',x.settings.scenario.toUpperCase()+'  /  '+x.fleet.length+' vehicles');return}
+ frames.push(x);$('seek').max=x.time;if(x.done){$('export').disabled=false;if(x.safety)saveOutcome(x);}
 }
 function loop(t){
  if(frames.length){
@@ -114,17 +153,23 @@ $('reset').onclick=()=>{playing=false;at=0};
 $('road').onclick=e=>{selected=coords.findIndex(([x,y])=>Math.hypot(x-e.offsetX,y-e.offsetY)<16);if(selected<0)set('detail','Select a vehicle to inspect its position, speed and radio.');idx=-1};
 $('export').onclick=()=>{let a=document.createElement('a');a.href=URL.createObjectURL(new Blob([JSON.stringify([meta,...frames])],{type:'application/json'}));a.download='v2x-'+meta.settings.scenario+'.json';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1000)};
 $('settings').onsubmit=async e=>{
- e.preventDefault();if(loading)return;
+ e.preventDefault();if(loading||comparing)return;
  let options={scenario:$('scenario').value};for(let k of ['vehicles','duration','share','seed'])options[k]=+$(k).value;
  for(let k of ['gateway','interference'])options[k]=$(k).value==='On';
+ if(options.scenario==='accident'){
+  options.response=$('response').value;
+  for(const k of ['impact','speed','spacing'])options[k]=+$(k).value;
+  if(options.impact>=options.duration){set('status','Impact must precede the end');return}
+ }
+ outcomes={};$('study').disabled=true;
  loading=true;frames=[];selected=idx=-1;at=0;playing=true;$('export').disabled=true;$('run').disabled=true;set('status','Starting');set('detail','Select a vehicle to inspect its position, speed and radio.');
  try{let res=await fetch('/run',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(options)});
  if(!res.ok)throw Error(res.status===409?'Another run is active':'Cannot start run');
  let buf='';for await(let part of res.body.pipeThrough(new TextDecoderStream())){let lines=(buf+part).split('\n');buf=lines.pop();for(let l of lines)accept(JSON.parse(l))}
  if(!frames.at(-1)?.done)throw Error('Incomplete simulation')
- }catch(err){set('status',err.message);playing=false}finally{loading=false;$('run').disabled=false}
+ }catch(err){set('status',err.message);playing=false}finally{loading=false;$('run').disabled=false;$('study').disabled=false}
 };
 window.onresize=()=>draw(idx);road();requestAnimationFrame(loop);
-if(recording){$('settings').hidden=true;$('settings').style.display='none';recording.forEach(accept);at=frames.at(-1).time;playing=false}
+if(recording){$('settings').hidden=true;$('settings').style.display='none';recording.forEach(accept);at=meta.settings.scenario==='accident'?0:frames.at(-1).time;playing=meta.settings.scenario==='accident'}
 else $('settings').requestSubmit();
 </script></html>

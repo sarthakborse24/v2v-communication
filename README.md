@@ -20,6 +20,32 @@ Choose a scenario, fleet size, DSRC share, duration, seed and radio settings. Se
 
 For a packaged installation run `python -m pip install .` and use `v2x-gateway` in place of `python main.py`. The tested Windows Python 3.12 package versions are in [requirements-win-py312.lock](requirements-win-py312.lock).
 
+## Watch vehicles react to an accident
+
+The dashboard opens **Accident response** with six cars traveling at 90 km/h. At 2 s the lead vehicle hits a simulated obstacle. Select car 02 and use **Replay impact** at 0.25× to see its first warning, first brake and speed curve. The other car icons show their own speeds. The roster reports each car's current response. The chart highlights the selected car in green. The illustration expands spacing near stops. Use the reported gap for distance measurements.
+
+Use **Compare 3 modes** after a run to simulate the other two policies with the same settings. The table summarizes completed runs, even during a replay. Changes to the form take effect on the next **Run simulation**.
+
+```powershell
+python main.py --config configs/accident.yaml
+python main.py --config configs/accident.yaml --safety-study --repeats 5
+python main.py --scenario accident --vehicles 6 --response warning --no-gateway
+```
+
+The [incident controller](src/simulation/safety.py) advances all cars together every 50 ms. A contact sets an impact flag and stops the affected car. Later contacts are secondary impacts. A braking car also broadcasts its own state, which can warn following vehicles beyond the first car's range. Cars do not blindly relay an instruction to brake.
+
+The simulator adds a private five-byte trailer to the signed payload for impact or braking events. It travels through the existing DSRC and C-V2X stacks and gateway. Ordinary messages keep their original encoding. This is a simulator extension outside the J2735 subset. Each receiver builds a local table from successfully decoded messages, keyed by the temporary vehicle ID. The controller filters old, out-of-order, opposite-direction, adjacent-lane and behind-vehicle warnings. Records expire after 0.6 s by default.
+
+| Response | Model assumption |
+| --- | --- |
+| Local sensing | The controller ignores radio messages. Local detection of a closing gap starts the simulated driver's reaction timer. Radio traffic continues for comparable channel conditions. |
+| Driver warning | A fresh warning shortens the assumed local reaction delay to 65% of the configured driver delay. |
+| V2X + auto brake | An in-path alert can initiate mild slowing. Stronger braking uses a local observation of the preceding vehicle. Confirmed braking can continue through lost messages. |
+
+A study writes **safety.csv** for each mode and seed, **paired.csv** for within-seed differences, and **avoided.csv** for an interval on mean secondary impacts avoided. Per-run files include **vehicles.csv**, **speeds.csv**, and **impacts.csv** when contact occurs. Alert and brake times in vehicles.csv are absolute simulation seconds. Mean warning and brake delays in safety.csv are relative to the first impact. A warning can arrive after local braking. Set `safety.impact_s` to null in YAML to evaluate false braking without a crash.
+
+This experiment uses one straight lane, fixed vehicle lengths, a simulated contact sensor, idealized local measurements, a persistent obstruction and an abrupt stop at contact. It does not simulate crash deformation, steering, emergency services, clearance by responders or a calibrated human driver. The response constants are experimental assumptions. Never connect this model to vehicle actuators.
+
 ## Run experiments
 
 ```powershell
@@ -35,6 +61,7 @@ python -m pytest
 
 | Scenario | Behavior |
 | --- | --- |
+| accident | Closed-loop braking after a lead vehicle impact |
 | highway | Three lanes with distinct eastbound speeds and Rician fading |
 | intersection | Four approaches with a slowdown near the junction, urban NLOS and Rayleigh fading |
 | congestion | Closely spaced vehicles traveling at 5 m/s |

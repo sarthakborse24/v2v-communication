@@ -1,0 +1,17 @@
+# Single-lane incident demonstration. All driver and sensor constants are simulation assumptions.
+scenario: accident
+num_dsrc_vehicles: 3
+num_cv2x_vehicles: 3
+simulation:
+  duration_seconds: 27
+  seed: 42
+  bsm_rate_hz: 10
+safety:
+  mode: cooperative
+  impact_s: 2.0     # null for an uneventful control run
+  speed_kmh: 90
+  spacing_m: 60     # centre-to-centre
+  visibility_m: 80  # local sensing of the nearest preceding vehicle
+  driver_delay_s: 0.85
+  freshness_s: 0.6
+log_level: WARNING

@@ -91,6 +91,11 @@ def batch(configs, states, root, generate_plots):
             cpu = time.process_time()
             m = engine.run(cfg.simulation.duration_seconds)
             result = m.summary()
+            if engine.incident:
+                result["safety"] = engine.incident.summary()
+                table(folder / "vehicles.csv", engine.incident.rows())
+                table(folder / "speeds.csv", engine.incident.path)
+                table(folder / "impacts.csv", engine.incident.events)
             result.update(
                 gateway_enabled=enabled,
                 wall_seconds=time.perf_counter() - begin,

@@ -109,6 +109,7 @@ class CV2XBSMGenerator:
         sec_mark: Optional[int] = None,
         transmission: str = "forwardGears",
         priority: Optional[V2XPriority] = None,
+        simulation_event: str = "normal",
     ) -> Tuple[BasicSafetyMessage, bytes, V2XPriority]:
         """Convenience method returning (BSM, UPER_bytes, V2XPriority)."""
         bsm = self.build_bsm(
@@ -123,6 +124,9 @@ class CV2XBSMGenerator:
             sec_mark=sec_mark,
             transmission=transmission,
         )
+        bsm.simulation_event = simulation_event
+        if simulation_event != "normal":
+            bsm.wheel_brakes = bytes([240])
         uper_bytes = encode_bsm_uper(bsm)
         assigned_prio = priority if priority is not None else self.default_priority
         return bsm, uper_bytes, assigned_prio

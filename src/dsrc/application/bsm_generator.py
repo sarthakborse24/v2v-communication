@@ -108,6 +108,7 @@ class BSMGenerator:
         yaw_rate_deg_s: float = 0.0,
         sec_mark: Optional[int] = None,
         transmission: str = "forwardGears",
+        simulation_event: str = "normal",
     ) -> Tuple[BasicSafetyMessage, bytes]:
         """Convenience method returning both the BSM dataclass and UPER-encoded bytes."""
         bsm = self.build_bsm(
@@ -122,6 +123,9 @@ class BSMGenerator:
             sec_mark=sec_mark,
             transmission=transmission,
         )
+        bsm.simulation_event = simulation_event
+        if simulation_event != "normal":
+            bsm.wheel_brakes = bytes([240])
         uper_bytes = encode_bsm_uper(bsm)
         return bsm, uper_bytes
 

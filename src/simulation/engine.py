@@ -15,6 +15,7 @@ from simulation.channel.interference import ChannelInterferenceModel
 from simulation.channel.path_loss import PathLossCalculator, PathLossType
 from simulation.metrics.collector import MetricsCollector
 from simulation.awareness import observe
+from simulation.safety import Incident
 
 
 @dataclass(eq=False)
@@ -83,6 +84,7 @@ class SimulationEngine:
         }
         self.phy = DSRCPhyModel(default_mcs=cfg.dsrc.mcs_index)
         self.progress = None
+        self.incident = Incident(self) if cfg.scenario == "accident" else None
 
     @property
     def current_wall_time_s(self):
@@ -93,6 +95,8 @@ class SimulationEngine:
             raise ValueError("Positive duration and a nonempty fleet required")
         self.duration = duration_seconds
         self.metrics.duration = duration_seconds
+        if self.incident:
+            self.env.process(self.incident.tick())
         for v in self.vehicle_manager:
             v.update_state(0)
             for stack in (v.dsrc_stack, v.cv2x_stack):
@@ -121,7 +125,7 @@ class SimulationEngine:
             size = len(frame) if tech == "DSRC" else len(frame.raw_tb_bytes) + len(frame.raw_sci_bytes)
             self.metrics.record_tx(self.env.now, v.vehicle_id, tech, v.message_count, size)
             self.env.process(self._send(v, tech, frame, self.env.now, v.airtime_s))
-            if self.progress:
+            if self.progress and not self.incident:
                 self.progress(self)
             n += 1
 
@@ -192,6 +196,8 @@ class SimulationEngine:
                         self.env.now - start,
                         self.config.security.enable_misbehavior_detection,
                     )
+                    if self.incident and not suspect and self.env.now <= self.duration:
+                        peer.mobility_model.receive(peer, peer.last_bsm, self.env.now, start, bridge)
                     if suspect or near:
                         kind = "position_jump" if suspect else "close_approach"
                         self.metrics.totals[kind] += 1

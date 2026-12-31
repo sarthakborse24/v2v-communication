@@ -116,13 +116,24 @@ class GatewayConfig(StrictConfig):
     log_every_message: bool = Field(True, description="Log each gateway translation event (verbose)")
 
 
+class SafetyConfig(StrictConfig):
+    mode: Literal["local", "warning", "cooperative"] = "cooperative"
+    impact_s: Optional[float] = Field(2.0, gt=0)
+    speed_kmh: float = Field(90, ge=10, le=130)
+    spacing_m: float = Field(60, ge=12, le=150)
+    visibility_m: float = Field(80, ge=5, le=250)
+    driver_delay_s: float = Field(0.85, ge=0, le=3)
+    freshness_s: float = Field(0.6, gt=0, le=2)
+
+
 class V2XSimConfig(StrictConfig):
     """Root configuration model — loaded from YAML and validated by Pydantic."""
 
+    safety: SafetyConfig = Field(default_factory=SafetyConfig)
     num_dual_vehicles: int = Field(0, ge=0, le=200)
-    scenario: Literal["highway", "intersection", "mixed_stack", "congestion", "braking", "outage"] = (
-        Field("highway", description="Scenario name (highway|intersection|mixed_stack)")
-    )
+    scenario: Literal[
+        "highway", "intersection", "mixed_stack", "congestion", "braking", "outage", "accident"
+    ] = Field("highway", description="Scenario name (highway|intersection|mixed_stack)")
     num_dsrc_vehicles: int = Field(5, ge=0, le=200)
     num_cv2x_vehicles: int = Field(5, ge=0, le=200)
 

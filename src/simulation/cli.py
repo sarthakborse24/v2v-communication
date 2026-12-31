@@ -12,6 +12,7 @@ SCENARIOS = {
     "intersection": "Four approaches, urban NLOS",
     "congestion": "Dense, slow highway traffic",
     "braking": "Staggered emergency braking",
+    "accident": "Connected incident response in a single lane",
     "outage": "Gateway offline during middle third",
     "mixed_stack": "Paired highway benchmark",
 }
@@ -32,6 +33,11 @@ def main(argv=None):
     group = p.add_mutually_exclusive_group()
     group.add_argument("--no-gateway", action="store_true")
     group.add_argument("--compare", action="store_true")
+    p.add_argument(
+        "--safety-study", action="store_true", help="Compare all three accident response policies"
+    )
+    p.add_argument("--response", choices=["local", "warning", "cooperative"])
+    p.add_argument("--impact", type=float, help="Simulated crash time in seconds")
     p.add_argument("-o", "--output-dir", type=Path)
     p.add_argument("-l", "--log-level", choices=["DEBUG", "INFO", "WARNING", "ERROR"])
     p.add_argument("--generate-plots", action="store_true")
@@ -57,17 +63,33 @@ def main(argv=None):
             else {"simulation": {"duration_seconds": 5}, "log_level": "WARNING"}
         )
         cfg = V2XSimConfig.model_validate(raw)
+        if a.safety_study or a.response or a.impact is not None:
+            if a.scenario and a.scenario != "accident":
+                p.error("Safety controls require --scenario accident")
+            a.scenario = "accident"
         if a.scenario:
             cfg.scenario = a.scenario
             cfg.channel.environment = "urban_intersection" if a.scenario == "intersection" else "highway"
         elif cfg.scenario == "intersection" and "environment" not in raw.get("channel", {}):
             cfg.channel.environment = "urban_intersection"
+        if cfg.scenario == "accident" and not a.config:
+            cfg.simulation.duration_seconds = 27
+        if a.response:
+            cfg.safety.mode = a.response
+        if a.impact is not None:
+            cfg.safety.impact_s = a.impact
         if a.duration is not None:
             cfg.simulation.duration_seconds = a.duration
         if a.seed is not None:
             cfg.simulation.seed = a.seed
         if a.log_level:
             cfg.log_level = a.log_level
+        if (
+            cfg.scenario == "accident"
+            and cfg.safety.impact_s is not None
+            and cfg.safety.impact_s >= cfg.simulation.duration_seconds
+        ):
+            p.error("Impact must occur before the simulation ends")
         if a.no_gateway and cfg.scenario == "mixed_stack":
             p.error("mixed_stack requires both gateway states")
         if a.repeats < 1 or (a.sweep and a.vehicles is not None):
@@ -108,4 +130,11 @@ def main(argv=None):
     from simulation.experiments import batch
 
     states = (False, True) if a.compare or cfg.scenario == "mixed_stack" else (not a.no_gateway,)
-    batch(configs, states, root, a.generate_plots)
+    if a.safety_study:
+        if a.compare or a.response:
+            p.error("Use --safety-study independently of --compare and --response")
+        from simulation.safety import study
+
+        study(configs, states[0], root)
+    else:
+        batch(configs, states, root, a.generate_plots)

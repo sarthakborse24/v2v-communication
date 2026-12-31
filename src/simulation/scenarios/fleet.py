@@ -1,6 +1,7 @@
 """Shared scenario builder. Fleet membership is independent of road geometry."""
 
 import random
+from simulation.safety import FollowingCar
 from certificates.generate_pki import build_simulated_pki
 from common.config_schema import V2XSimConfig
 from cv2x.stack import CV2XStack, LTE_V2X_MCS_TABLE
@@ -69,7 +70,9 @@ def build_engine(cfg, enabled=True, length=1200.0):
         i = index + 1
         name = f"Vehicle-{i}"
         lane = index % 3
-        if urban:
+        if cfg.scenario == "accident":
+            mobility = FollowingCar(length / 2 + 70 - index * cfg.safety.spacing_m, cfg.safety)
+        elif urban:
             mobility = IntersectionMobilityModel(
                 approach_from=("west", "east", "south", "north")[index % 4],
                 approach_distance_m=120 + index // 4 * 40,

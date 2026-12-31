@@ -112,6 +112,8 @@ class CV2XStack:
         priority: V2XPriority = BSM_DEFAULT_V2X_PRIORITY,
         current_time_ms: Optional[int] = None,
         include_full_cert: bool = False,
+        simulation_event: str = "normal",
+        accel_lon_mps2: float = 0.0,
     ) -> Tuple[SidelinkTransmissionUnit, BasicSafetyMessage, Ieee1609Dot2Data, float]:
         """Execute complete C-V2X outbound transmission pipeline:
         BSM -> UPER -> 1609.2 Sign -> Mode 4 Resource Selection -> SCI-1 & TB -> PHY.
@@ -130,6 +132,8 @@ class CV2XStack:
             heading_deg=heading_deg,
             elev_m=elev_m,
             sec_mark=now_ms % 60_000,
+            simulation_event=simulation_event,
+            accel_lon_mps2=accel_lon_mps2,
             priority=priority,
         )
 

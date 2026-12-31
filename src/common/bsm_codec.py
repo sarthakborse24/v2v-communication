@@ -133,6 +133,7 @@ class BasicSafetyMessage:
     aux_brakes: str = "unavailable"
     width: int = 200
     length: int = 450
+    simulation_event: str = 'normal'
 
     # -----------------------------------------------------------------------
     # Convenience Helpers
@@ -384,7 +385,9 @@ def encode_bsm_uper(bsm: BasicSafetyMessage) -> bytes:
     db = get_asn1_db()
     d = bsm.to_asn1_dict()
     try:
-        return db.encode("BasicSafetyMessage", d, check_constraints=True)
+        raw=db.encode("BasicSafetyMessage", d, check_constraints=True)
+        # Private simulator trailer inside the signed payload. Ordinary UPER is unchanged.
+        return raw + {"normal":b"", "impact":b"SIM1I", "braking":b"SIM1B"}[bsm.simulation_event]
     except Exception as exc:
         raise BSMEncodeError(f"UPER encoding failed: {exc}") from exc
 
@@ -409,5 +412,8 @@ def decode_bsm_uper(data: bytes) -> BasicSafetyMessage:
     except Exception as exc:
         raise BSMDecodeError(f"UPER decoding failed: {exc}") from exc
 
-    return BasicSafetyMessage.from_asn1_dict(decoded_dict)
+    message=BasicSafetyMessage.from_asn1_dict(decoded_dict)
+    if data.endswith((b"SIM1I",b"SIM1B")) and data[:-5]==db.encode("BasicSafetyMessage",decoded_dict):
+        message.simulation_event="impact" if data[-1:]==b"I" else "braking"
+    return message
 

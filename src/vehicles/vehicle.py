@@ -149,6 +149,8 @@ class Vehicle:
                 elev_m=self.elev,
                 speed_mps=self.speed_mps,
                 heading_deg=self.heading_deg,
+                simulation_event=getattr(self.mobility_model,'event','normal'),
+                accel_lon_mps2=getattr(self.mobility_model,'command',0.),
                 current_time_ms=now_ms,
             )
             self.stats.tx_bsm_count += 1
@@ -165,6 +167,8 @@ class Vehicle:
                 elev_m=self.elev,
                 speed_mps=self.speed_mps,
                 heading_deg=self.heading_deg,
+                simulation_event=getattr(self.mobility_model,'event','normal'),
+                accel_lon_mps2=getattr(self.mobility_model,'command',0.),
                 current_time_ms=now_ms,
             )
             self.stats.tx_bsm_count += 1

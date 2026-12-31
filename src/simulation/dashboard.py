@@ -14,7 +14,7 @@ def stream(options, emit):
     seed = options["seed"]
     ratio = options["share"]
     if (
-        name not in ("highway", "intersection", "braking", "outage", "congestion")
+        name not in ("accident", "highway", "intersection", "braking", "outage", "congestion")
         or any(type(x) != int for x in [n, duration, seed, ratio])
         or not 2 <= n <= 60
         or not 1 <= duration <= 60
@@ -28,6 +28,24 @@ def stream(options, emit):
     cfg.num_dsrc_vehicles = round(n * ratio / 100)
     cfg.num_cv2x_vehicles = n - cfg.num_dsrc_vehicles
     cfg.channel.enable_interference = options["interference"]
+    if name == "accident":
+        from common.config_schema import SafetyConfig
+
+        cfg.safety = SafetyConfig(
+            mode=options.get("response", "cooperative"),
+            impact_s=options.get("impact", 2),
+            speed_kmh=options.get("speed", 90),
+            spacing_m=options.get("spacing", 60),
+        )
+        if cfg.safety.impact_s is None or cfg.safety.impact_s >= duration:
+            raise ValueError("Impact must occur before the run ends")
+        options = dict(
+            options,
+            impact=cfg.safety.impact_s,
+            speed=cfg.safety.speed_kmh,
+            spacing=cfg.safety.spacing_m,
+            response=cfg.safety.mode,
+        )
     e = build_engine(cfg, options["gateway"])
     emit(
         dict(
@@ -76,6 +94,16 @@ def stream(options, emit):
                     ]
                     for v in e.vehicle_manager
                 ],
+                safety=(
+                    dict(
+                        cars=e.incident.rows(),
+                        location=e.incident.location,
+                        stats=e.incident.summary(),
+                        impacts=list(e.incident.events),
+                    )
+                    if e.incident
+                    else None
+                ),
                 events=rows,
                 tx=t["tx"],
                 ok=t["delivered"],
@@ -97,6 +125,9 @@ def stream(options, emit):
 
 def page(recording=None):
     template = Path(__file__).with_name("dashboard.html").read_text(encoding="utf8")
+    template = template.replace(
+        "/*SAFETY_VIEW*/", Path(__file__).with_name("safety-view.js").read_text(encoding="utf8")
+    )
     return template.replace("/*RECORDING*/null", json.dumps(recording).replace("<", "\\u003c"))
 
 
