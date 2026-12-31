@@ -1,323 +1,299 @@
-"""
-V2X Simulation Engine — Discrete-Event Core (SimPy)
-===================================================
-Coordinates time progression, vehicle mobility, wireless channel propagation,
-packet transmissions at 10 Hz, gateway bridging, and metrics collection.
+"""Discrete-event radio and gateway simulation. One outcome per BSM and peer."""
 
-Standards References:
-  - IEEE 802.11p-2010 (10 MHz, 5.9 GHz)
-  - 3GPP Rel-14 PC5 Mode 4 (10 MHz, Sidelink)
-  - SAE J2735: 100 ms (10 Hz) periodic BSM generation
-"""
-
-from __future__ import annotations
-
+from dataclasses import dataclass, field
 import math
 import time
-from typing import Dict, List, Optional, Tuple, Union
 import numpy as np
 import simpy
-
-from common.config_schema import SimulationConfig
-from gateway.gateway import V2XGateway
-from monitoring.logger import get_logger
+from simpy.rt import RealtimeEnvironment
+from common.config_schema import V2XSimConfig
+from common.exceptions import V2XError
+from cv2x.stack import LTE_V2X_MCS_TABLE, PSCCH_SENSITIVITY_DBM
+from dsrc.phy.dsrc_phy import DSRCPhyModel, DSRC_MCS_TABLE
 from simulation.channel.fading import ChannelFadingSimulator, FadingType
 from simulation.channel.interference import ChannelInterferenceModel
 from simulation.channel.path_loss import PathLossCalculator, PathLossType
 from simulation.metrics.collector import MetricsCollector
-from vehicles.vehicle import Vehicle, VehicleTechnology
-from vehicles.vehicle_manager import VehicleManager
+from simulation.awareness import observe
 
-log = get_logger("simulation.engine")
+
+@dataclass(eq=False)
+class Transmission:
+    tech: str
+    position: tuple
+    power: float
+    channel: int
+    end: float
+    overlaps: list = field(default_factory=list)
 
 
 class SimulationEngine:
-    """SimPy-driven discrete-event simulation engine for V2X networks."""
-
     def __init__(
         self,
-        vehicle_manager: VehicleManager,
-        gateway: Optional[V2XGateway] = None,
-        gateway_position: Tuple[float, float, float] = (0.0, 0.0, 5.0),
-        gateway_tx_power_dbm: float = 23.0,
-        gateway_range_m: float = 400.0,
-        channel_model: Union[PathLossType, str] = PathLossType.HIGHWAY_LOS,
-        fading_type: Union[FadingType, str] = FadingType.RAYLEIGH,
-        shadowing_enabled: bool = True,
-        tx_power_dbm: float = 20.0,
-        seed: Optional[int] = 42,
+        vehicle_manager,
+        gateway=None,
+        gateway_position=(0.0, 0.0, 5.0),
+        gateway_tx_power_dbm=23.0,
+        gateway_range_m=400.0,
+        channel_model=PathLossType.HIGHWAY_LOS,
+        fading_type=FadingType.RAYLEIGH,
+        shadowing_enabled=True,
+        tx_power_dbm=20.0,
+        seed=42,
+        config=None,
     ):
-        self.env = simpy.Environment()
+        cfg = self.config = config or V2XSimConfig()
+        if config is None:
+            cfg.dsrc.tx_power_dbm = cfg.cv2x.tx_power_dbm = tx_power_dbm
+        self.env = RealtimeEnvironment(strict=False) if cfg.simulation.real_time else simpy.Environment()
         self.vehicle_manager = vehicle_manager
         self.gateway = gateway
+        self.server = simpy.Resource(self.env, capacity=1)
+        self.gateway_position = gateway_position
         self.gateway_x, self.gateway_y, self.gateway_z = gateway_position
-        self.gateway_tx_power_dbm = gateway_tx_power_dbm
-        self.gateway_range_m = gateway_range_m
-        self.tx_power_dbm = tx_power_dbm
-
-        self.rng = np.random.default_rng(seed)
-
-        # Channel components
-        self.path_loss = PathLossCalculator(model_type=channel_model)
-        self.fader = ChannelFadingSimulator(
-            fading_type=fading_type,
-            shadowing_enabled=shadowing_enabled,
-            seed=seed,
-        )
-        self.interference = ChannelInterferenceModel()
-
-        # Telemetry
+        self.gateway_range_m = cfg.gateway.range_m or gateway_range_m
+        self.gateway_tx_power_dbm = cfg.gateway.tx_power_dbm if config else gateway_tx_power_dbm
         self.metrics = MetricsCollector()
-        self.base_epoch_s: float = time.time()
+        self.active = []
+        self.base_epoch_s = math.floor(time.time())
+        self.path_loss = PathLossCalculator(
+            PathLossType.FREE_SPACE if cfg.channel.model == "free_space" else channel_model,
+            cfg.channel.carrier_frequency_hz,
+        )
+        seeds = np.random.SeedSequence(seed).spawn(7)
+        self.rng = np.random.default_rng(seeds[0])
+        self.draw = [np.random.default_rng(s) for s in seeds[1:4]]
+        self.faders = [
+            ChannelFadingSimulator(
+                fading_type if cfg.channel.enable_fading else FadingType.NONE,
+                shadowing_enabled=shadowing_enabled and cfg.channel.enable_fading,
+                seed=s,
+            )
+            for s in seeds[4:]
+        ]
+        self.radio = {"DSRC": cfg.dsrc, "CV2X": cfg.cv2x}
+        self.channels = {
+            k: ChannelInterferenceModel(
+                noise_figure_db=r.noise_figure_db
+                + 10 * math.log10(cfg.channel.temperature_kelvin / 290),
+                tx_antenna_gain_dbi=r.antenna_gain_dbi,
+                rx_antenna_gain_dbi=r.antenna_gain_dbi,
+            )
+            for k, r in self.radio.items()
+        }
+        self.phy = DSRCPhyModel(default_mcs=cfg.dsrc.mcs_index)
+        self.progress = None
 
     @property
-    def current_wall_time_s(self) -> float:
-        """Simulation time mapped to wall-clock epoch seconds for cryptographic validation."""
+    def current_wall_time_s(self):
         return self.base_epoch_s + self.env.now
 
-    def run(self, duration_seconds: float = 10.0) -> MetricsCollector:
-        """Execute simulation for specified duration in seconds."""
-        log.info(f"Starting V2X simulation run: duration={duration_seconds:.1f}s, vehicles={len(self.vehicle_manager)}")
-
-        # Start periodic mobility updater (every 50 ms)
-        self.env.process(self._mobility_process(step_interval_s=0.05))
-
-        # Start periodic BSM broadcast process for each vehicle
-        for vehicle in self.vehicle_manager:
-            self.env.process(self._vehicle_broadcast_process(vehicle))
-
-        self.env.run(until=duration_seconds)
-        log.info(f"Simulation run complete. Total TX={self.metrics.get_total_tx_count()}, Delivered={self.metrics.get_total_delivered_count()}")
+    def run(self, duration_seconds=10.0):
+        if not math.isfinite(duration_seconds) or duration_seconds <= 0 or not len(self.vehicle_manager):
+            raise ValueError("Positive duration and a nonempty fleet required")
+        self.duration = duration_seconds
+        self.metrics.duration = duration_seconds
+        for v in self.vehicle_manager:
+            v.update_state(0)
+            for stack in (v.dsrc_stack, v.cv2x_stack):
+                if stack:
+                    stack.cert_manager._last_rotation_time = self.base_epoch_s
+            self.env.process(self._broadcast(v))
+        # Stop generating at the horizon, then drain all outstanding deliveries.
+        self.env.run()
+        for v in self.vehicle_manager:
+            v.update_state(duration_seconds)
         return self.metrics
 
-    def _mobility_process(self, step_interval_s: float = 0.05):
-        """Periodically advance kinematic positions of all vehicles."""
-        while True:
-            self.vehicle_manager.update_all(self.env.now)
-            yield self.env.timeout(step_interval_s)
+    def _broadcast(self, v):
+        period = 1 / self.config.simulation.bsm_rate_hz
+        phase = self.rng.uniform(0, period)
+        n = 0
+        while phase + n * period < self.duration:
+            yield self.env.timeout(max(0, phase + n * period - self.env.now))
+            tech = v.technology.value
+            if tech == "DUAL_STACK":
+                tech = ("DSRC", "CV2X")[n % 2]
+            stack = v.dsrc_stack if tech == "DSRC" else v.cv2x_stack
+            cert, _ = stack.cert_manager.get_active_credentials(current_time=self.current_wall_time_s)
+            stack.bsm_generator.update_vehicle_id(cert.compute_digest8()[-4:])
+            frame = v.generate_bsm_payload(self.current_wall_time_s, self.env.now, tech)
+            size = len(frame) if tech == "DSRC" else len(frame.raw_tb_bytes) + len(frame.raw_sci_bytes)
+            self.metrics.record_tx(self.env.now, v.vehicle_id, tech, v.message_count, size)
+            self.env.process(self._send(v, tech, frame, self.env.now, v.airtime_s))
+            if self.progress:
+                self.progress(self)
+            n += 1
 
-    def _vehicle_broadcast_process(self, vehicle: Vehicle):
-        """Generate and broadcast BSM every 100 ms (10 Hz) with initial random phase jitter."""
-        # Initial jitter U[0, 100ms] to avoid lockstep
-        initial_jitter = self.rng.uniform(0.0, 0.1)
-        yield self.env.timeout(initial_jitter)
-
-        period_s = 0.1  # 10 Hz
-        while True:
-            rel_now_s = self.env.now
-            wall_now_s = self.current_wall_time_s
-            try:
-                frame = vehicle.generate_bsm_payload(current_time_s=wall_now_s, sim_time_s=rel_now_s)
-                # Compute payload byte size
-                if isinstance(frame, bytes):
-                    payload_bytes = len(frame)
-                elif hasattr(frame, "raw_tb_bytes"):
-                    payload_bytes = len(frame.raw_tb_bytes)
-                elif hasattr(frame, "transport_block") and hasattr(frame.transport_block, "data"):
-                    payload_bytes = len(frame.transport_block.data)
-                else:
-                    payload_bytes = 200
-
-                self.metrics.record_tx(
-                    tx_time_s=rel_now_s,
-                    sender_id=vehicle.vehicle_id,
-                    technology=vehicle.technology.value,
-                    msg_cnt=vehicle.stats.tx_bsm_count % 128,
-                    payload_bytes=payload_bytes,
-                )
-
-                # Direct vehicle-to-vehicle propagation (same technology)
-                self._propagate_v2v(vehicle, frame, wall_now_s, rel_now_s)
-
-                # If gateway is present, propagate to gateway
-                if self.gateway is not None:
-                    self._propagate_to_gateway(vehicle, frame, wall_now_s, rel_now_s)
-
-            except Exception as e:
-                log.error(f"Error in broadcast process for {vehicle.vehicle_id}: {e}")
-
-            # Sleep until next 10 Hz interval
-            yield self.env.timeout(period_s)
-
-    def _propagate_v2v(self, sender: Vehicle, frame: Any, wall_now_s: float, rel_now_s: float):
-        """Evaluate direct V2V channel to all peer vehicles."""
-        for receiver in self.vehicle_manager:
-            if receiver.vehicle_id == sender.vehicle_id:
-                continue
-
-            # Only direct peers of matching technology can receive directly
-            if receiver.technology != sender.technology and receiver.technology != VehicleTechnology.DUAL_STACK:
-                continue
-
-            dist_m = math.sqrt(
-                (sender.x - receiver.x) ** 2
-                + (sender.y - receiver.y) ** 2
-                + (sender.z - receiver.z) ** 2
-            )
-
-            # Compute channel propagation
-            pl_db = self.path_loss.compute_path_loss_db(dist_m)
-            total_atten_db = self.fader.compute_total_attenuation_db(pl_db)
-            prx_dbm = self.interference.compute_received_power_dbm(self.tx_power_dbm, total_atten_db)
-            sinr_db = self.interference.compute_sinr_db(prx_dbm)
-
-            tech_str = sender.technology.value
-            delivered, pdr = self.interference.is_packet_delivered(
-                sinr_db=sinr_db,
-                technology=tech_str,
-                mcs_index=3 if "DSRC" in tech_str else 10,
-                rng=self.rng,
-            )
-
-            # Air interface transmission delay (0.5 to 2.0 ms)
-            air_delay_ms = 1.0 + self.rng.uniform(-0.3, 0.3)
-
-            if delivered:
-                receiver.receive_frame(frame, rx_power_dbm=prx_dbm, sinr_db=sinr_db, current_time_s=wall_now_s)
-
-            self.metrics.record_rx(
-                rx_time_s=rel_now_s,
-                sender_id=sender.vehicle_id,
-                receiver_id=receiver.vehicle_id,
-                technology=tech_str,
-                distance_m=dist_m,
-                prx_dbm=prx_dbm,
-                sinr_db=sinr_db,
-                modeled_pdr=pdr,
-                delivered=delivered,
-                latency_ms=air_delay_ms,
-                is_gateway_bridged=False,
-            )
-
-    def _propagate_to_gateway(self, sender: Vehicle, frame: Any, wall_now_s: float, rel_now_s: float):
-        """Propagate vehicle broadcast to Roadside Gateway."""
-        dist_to_gw = math.sqrt(
-            (sender.x - self.gateway_x) ** 2
-            + (sender.y - self.gateway_y) ** 2
-            + (sender.z - self.gateway_z) ** 2
+    def _air(self, tech, position, power, frame, airtime):
+        tx = Transmission(
+            tech, position, power, getattr(frame, "subchannel_index", 0), self.env.now + airtime
         )
-        if dist_to_gw > self.gateway_range_m:
-            return  # Beyond radio range of gateway
+        if self.config.channel.enable_interference:
+            for other in self.active:
+                if other.end > self.env.now and other.tech == tech and other.channel == tx.channel:
+                    tx.overlaps.append((other.position, other.power))
+                    other.overlaps.append((tx.position, tx.power))
+        self.active.append(tx)
+        yield self.env.timeout(airtime)
+        self.active.remove(tx)
+        return tx
 
-        pl_db = self.path_loss.compute_path_loss_db(dist_to_gw)
-        atten_db = self.fader.compute_total_attenuation_db(pl_db)
-        prx_dbm = self.interference.compute_received_power_dbm(self.tx_power_dbm, atten_db)
-        sinr_db = self.interference.compute_sinr_db(prx_dbm)
-
-        delivered, _ = self.interference.is_packet_delivered(
-            sinr_db=sinr_db,
-            technology=sender.technology.value,
-            rng=self.rng,
+    def _link(self, tx, pos, stream):
+        radio = self.channels[tx.tech]
+        loss = self.path_loss.compute_path_loss_db(math.dist(tx.position, pos))
+        power = radio.compute_received_power_dbm(
+            tx.power, self.faders[stream].compute_total_attenuation_db(loss)
         )
-        if not delivered:
-            return
+        interferers = [
+            radio.compute_received_power_dbm(
+                p, self.path_loss.compute_path_loss_db(math.dist(origin, pos))
+            )
+            for origin, p in tx.overlaps
+        ]
+        sinr = radio.compute_sinr_db(power, interferers)
+        mcs = self.radio[tx.tech].mcs_index
+        ok, pdr = radio.is_packet_delivered(sinr, tx.tech, mcs, self.draw[stream])
+        threshold = (
+            DSRC_MCS_TABLE[mcs].sensitivity_dbm
+            if tx.tech == "DSRC"
+            else max(
+                PSCCH_SENSITIVITY_DBM, LTE_V2X_MCS_TABLE.get(mcs, LTE_V2X_MCS_TABLE[10]).sensitivity_dbm
+            )
+        )
+        reason = None if ok else "channel"
+        if (
+            not ok
+            and interferers
+            and radio.compute_pdr(radio.compute_sinr_db(power), tx.tech, mcs) > pdr
+        ):
+            reason = "channel_with_overlap"
+        if power < threshold:
+            reason = "sensitivity"
+        return power, sinr, pdr, reason
 
-        # Gateway ingress and translation process
-        self.env.process(self._gateway_translation_process(sender, frame, dist_to_gw, wall_now_s))
+    def _receive(self, sender, peer, tech, frame, start, tx=None, reason=None, bridge=False):
+        pos = peer.mobility_model.get_position(start)
+        distance = math.dist(sender.mobility_model.get_position(start), pos)
+        power = sinr = None
+        pdr = 0.0
+        if tx:
+            power, sinr, pdr, reason = self._link(
+                tx, peer.mobility_model.get_position(self.env.now), 2 if bridge else 0
+            )
+            if reason is None:
+                if peer.receive_frame(frame, power, sinr, self.current_wall_time_s) is None:
+                    reason = peer.last_failure or "rejected"
+                elif peer.last_bsm is not None:
+                    suspect, near = observe(
+                        peer,
+                        peer.last_bsm,
+                        self.env.now,
+                        self.env.now - start,
+                        self.config.security.enable_misbehavior_detection,
+                    )
+                    if suspect or near:
+                        kind = "position_jump" if suspect else "close_approach"
+                        self.metrics.totals[kind] += 1
+                        self.metrics.alerts.append(
+                            dict(
+                                time_s=self.env.now,
+                                sender=sender.vehicle_id,
+                                receiver=peer.vehicle_id,
+                                kind=kind,
+                                seconds_ahead=near[0] if near else None,
+                                separation_m=near[1] if near else None,
+                            )
+                        )
+            elif reason == "sensitivity":
+                peer.stats.rx_dropped_snr += 1
+        self.metrics.record_rx(
+            self.env.now,
+            sender.vehicle_id,
+            peer.vehicle_id,
+            tech,
+            distance,
+            power,
+            sinr,
+            pdr,
+            reason is None,
+            1000 * (self.env.now - start),
+            bridge,
+            reason,
+            start,
+            len(tx.overlaps) if tx else 0,
+        )
 
-    def _gateway_translation_process(
-        self,
-        sender: Vehicle,
-        frame: Any,
-        ingress_distance_m: float,
-        ingress_wall_s: float,
-    ):
-        """Process ingress through Gateway, wait transit time, and re-broadcast to opposite technology."""
-        if self.gateway is None:
-            return
-
-        is_dsrc_sender = sender.technology == VehicleTechnology.DSRC
-        egress_frame = None
-        transit_latency_ms = 0.0
-        dropped = False
-        drop_reason = None
-
-        now_ms = int(ingress_wall_s * 1000.0)
-        try:
-            if is_dsrc_sender:
-                frame_bytes = frame if isinstance(frame, bytes) else frame.serialize(compute_fcs=True)
-                egress_frame = self.gateway.ingress_dsrc(frame_bytes, current_time_ms=now_ms)
+    def _send(self, sender, tech, frame, start, airtime):
+        origin = sender.mobility_model.get_position(start)
+        tx = yield from self._air(tech, origin, self.radio[tech].tx_power_dbm, frame, airtime)
+        targets = []
+        for peer in self.vehicle_manager:
+            if peer is sender:
+                continue
+            if peer.technology.value in (tech, "DUAL_STACK"):
+                self._receive(sender, peer, tech, frame, start, tx)
             else:
-                egress_frame = self.gateway.ingress_cv2x(
-                    sci_bytes=frame.raw_sci_bytes,
-                    tb_bytes=frame.raw_tb_bytes,
-                    current_time_ms=now_ms,
-                )
-
-            if egress_frame is None:
-                dropped = True
-                drop_reason = "Filtered by Gateway (dedup/loop)"
-        except Exception as e:
-            dropped = True
-            drop_reason = str(e)
-
-        # Simulate gateway internal processing pipeline latency (e.g. 5-10 ms)
-        transit_delay_s = self.rng.uniform(0.005, 0.010)
-        yield self.env.timeout(transit_delay_s)
-        transit_latency_ms = transit_delay_s * 1000.0
-        egress_wall_s = self.current_wall_time_s
-        egress_rel_s = self.env.now
-
-        self.metrics.record_gateway_event(
-            timestamp_s=egress_rel_s,
-            ingress_tech="DSRC" if is_dsrc_sender else "CV2X",
-            egress_tech="CV2X" if is_dsrc_sender else "DSRC",
-            transit_latency_ms=transit_latency_ms,
-            dropped=dropped,
-            drop_reason=drop_reason,
-        )
-
-        if dropped or egress_frame is None:
+                targets.append(peer)
+        outbound = "CV2X" if tech == "DSRC" else "DSRC"
+        gw = self.config.gateway
+        enabled = gw.enable_dsrc_to_cv2x if tech == "DSRC" else gw.enable_cv2x_to_dsrc
+        if not targets:
             return
-
-        # Gateway re-broadcasts on the other interface from gateway location
-        target_tech = VehicleTechnology.CV2X if is_dsrc_sender else VehicleTechnology.DSRC
-
-        for receiver in self.vehicle_manager:
-            if receiver.technology != target_tech and receiver.technology != VehicleTechnology.DUAL_STACK:
-                continue
-
-            dist_from_gw = math.sqrt(
-                (self.gateway_x - receiver.x) ** 2
-                + (self.gateway_y - receiver.y) ** 2
-                + (self.gateway_z - receiver.z) ** 2
-            )
-
-            pl_db = self.path_loss.compute_path_loss_db(dist_from_gw)
-            atten_db = self.fader.compute_total_attenuation_db(pl_db)
-            prx_dbm = self.interference.compute_received_power_dbm(self.gateway_tx_power_dbm, atten_db)
-            sinr_db = self.interference.compute_sinr_db(prx_dbm)
-
-            out_tech_str = target_tech.value
-            delivered, pdr = self.interference.is_packet_delivered(
-                sinr_db=sinr_db,
-                technology=out_tech_str,
-                mcs_index=10 if "CV2X" in out_tech_str else 3,
-                rng=self.rng,
-            )
-
-            total_e2e_latency_ms = transit_latency_ms + 2.0  # includes air interface delay
-
-            if delivered:
-                receiver.receive_frame(egress_frame, rx_power_dbm=prx_dbm, sinr_db=sinr_db, current_time_s=egress_wall_s)
-
-            # Total distance from original sender to receiver
-            total_dist_m = math.sqrt(
-                (sender.x - receiver.x) ** 2
-                + (sender.y - receiver.y) ** 2
-                + (sender.z - receiver.z) ** 2
-            )
-
-            self.metrics.record_rx(
-                rx_time_s=egress_rel_s,
-                sender_id=sender.vehicle_id,
-                receiver_id=receiver.vehicle_id,
-                technology=out_tech_str,
-                distance_m=total_dist_m,
-                prx_dbm=prx_dbm,
-                sinr_db=sinr_db,
-                modeled_pdr=pdr,
-                delivered=delivered,
-                latency_ms=total_e2e_latency_ms,
-                is_gateway_bridged=True,
-            )
+        if not self.gateway or not enabled:
+            reason = "no_route"
+        elif self.config.scenario == "outage" and self.duration / 3 <= start < 2 * self.duration / 3:
+            reason = "outage"
+        elif math.dist(origin, self.gateway_position) > self.gateway_range_m:
+            reason = "gateway_range"
+        else:
+            reason = self._link(tx, self.gateway_position, 1)[-1]
+            if reason:
+                reason = "ingress_" + reason
+        out_tx = out_frame = None
+        if reason is None:
+            arrival = self.env.now
+            with self.server.request() as ticket:
+                yield ticket
+                wait = 1000 * (self.env.now - arrival)
+                before = time.perf_counter()
+                now = int(self.current_wall_time_s * 1000)
+                try:
+                    if tech == "DSRC":
+                        out_frame = self.gateway.ingress_dsrc(frame, current_time_ms=now)
+                        self.gateway.forwarder.pop_next_cv2x()
+                    else:
+                        out_frame = self.gateway.ingress_cv2x(
+                            frame.raw_sci_bytes, frame.raw_tb_bytes, current_time_ms=now
+                        )
+                        self.gateway.forwarder.pop_next_dsrc()
+                    if out_frame is None:
+                        reason = "gateway_filter"
+                except V2XError as exc:
+                    reason = type(exc).__name__
+                elapsed = (time.perf_counter() - before) * 1000
+                self.metrics.profile.update(self.gateway.profile_ms)
+                yield self.env.timeout(gw.service_ms / 1000)
+                if (self.env.now - arrival) * 1000 > gw.max_gateway_latency_ms:
+                    self.metrics.totals["transit_exceeded"] += 1
+                self.metrics.record_gateway_event(
+                    self.env.now,
+                    tech,
+                    outbound,
+                    1000 * (self.env.now - arrival),
+                    reason is not None,
+                    reason,
+                    elapsed,
+                    wait,
+                )
+            if reason is None:
+                if outbound == "DSRC":
+                    out_frame = out_frame.serialize(compute_fcs=True)
+                    duration = self.phy.calculate_transmission_time_us(len(out_frame)) / 1e6
+                else:
+                    duration = 0.001
+                out_tx = yield from self._air(
+                    outbound, self.gateway_position, self.gateway_tx_power_dbm, out_frame, duration
+                )
+        for peer in targets:
+            self._receive(sender, peer, outbound, out_frame, start, out_tx, reason, True)

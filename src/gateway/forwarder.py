@@ -13,6 +13,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 import time
+from collections import deque
 from typing import Dict, List, Optional, Tuple
 
 from common.message_types import (
@@ -37,7 +38,7 @@ class GatewayMetrics:
     dropped_duplicate: int = 0
     dropped_security: int = 0
     dropped_loop: int = 0
-    latencies_ms: List[float] = field(default_factory=list)
+    latencies_ms: deque = field(default_factory=lambda:deque(maxlen=100000))
 
     @property
     def total_ingress(self) -> int:

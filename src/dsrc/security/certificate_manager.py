@@ -42,7 +42,7 @@ class DSRCCertificateManager:
         # Find all entity certificates belonging to this vehicle
         self._pseudonym_certs: List[Tuple[Certificate, ec.EllipticCurvePrivateKey]] = []
         for digest, cert in cert_store.entity_certs.items():
-            if vehicle_name in cert.to_be_signed.cert_id:
+            if cert.to_be_signed.cert_id.partition("-Pseudo-")[0] == vehicle_name:
                 priv = cert_store.get_private_key(digest)
                 if priv:
                     self._pseudonym_certs.append((cert, priv))

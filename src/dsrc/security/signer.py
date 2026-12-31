@@ -35,7 +35,7 @@ class DSRCSecuritySigner:
         include_full_cert: bool = False,
     ) -> Ieee1609Dot2Data:
         """Sign a UPER-encoded BSM payload using the OBU's active pseudonym certificate."""
-        cert, priv_key = self.cert_manager.get_active_credentials()
+        cert, priv_key = self.cert_manager.get_active_credentials(current_time=generation_time_ms/1000 if generation_time_ms is not None else None)
 
         spdu = sign_message(
             payload=bsm_bytes,

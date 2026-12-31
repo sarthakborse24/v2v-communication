@@ -114,6 +114,8 @@ class LinearMobilityModel(MobilityModel):
         return self.heading_deg
 
     def get_position(self, t_seconds: float) -> Tuple[float, float, float]:
+        if self.acceleration_mps2 < 0:
+            t_seconds = min(t_seconds, max(0., -self.initial_speed_mps/self.acceleration_mps2))
         distance = (
             self.initial_speed_mps * t_seconds
             + 0.5 * self.acceleration_mps2 * (t_seconds ** 2)

@@ -35,8 +35,8 @@ security:
   dedup_window_seconds: 2.0
   pseudonym_pool_size: 20
   pseudonym_rotation_interval_s: 300.0  # Rotate pseudonym every 5 minutes
-  enable_revocation_check: false        # STUB — not implemented
-  enable_misbehavior_detection: false   # STUB — not implemented
+  enable_revocation_check: false        # Set revoked_vehicles to a list of one-based fleet IDs
+  enable_misbehavior_detection: false   # Optional position jump flag for analysis
 
 # ─── Channel Model ───────────────────────────────────────────────────────────
 channel:
@@ -58,6 +58,7 @@ simulation:
 gateway:
   enable_dsrc_to_cv2x: true
   enable_cv2x_to_dsrc: true
+  service_ms: 2.0          # Modeled single-server processing time per message
   max_gateway_latency_ms: 5.0
   log_every_message: true
 

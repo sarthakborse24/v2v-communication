@@ -16,11 +16,18 @@ Standards References:
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from collections import deque
 from enum import Enum
-import time
-from typing import Any, Dict, Optional, Tuple, Union
+from typing import Any, Dict, Optional, Union
 
-from common.bsm_codec import BasicSafetyMessage
+from common.exceptions import (
+    V2XError,
+    SecurityError,
+    CodecError,
+    ReplayDetectedError,
+    CertificateChainError,
+    SignatureVerificationError,
+)
 from cv2x.mac.lte_mac import SidelinkTransmissionUnit
 from cv2x.stack import CV2XStack
 from dsrc.stack import DSRCStack
@@ -44,11 +51,13 @@ class VehicleTechnology(str, Enum):
 @dataclass
 class VehicleStats:
     """Per-vehicle transmission and reception metrics."""
+
     tx_bsm_count: int = 0
     rx_bsm_count: int = 0
     rx_dropped_snr: int = 0
+    failures: dict[str, int] = field(default_factory=dict)
     rx_security_failed: int = 0
-    rx_latencies_ms: list[float] = field(default_factory=list)
+    rx_latencies_ms: deque = field(default_factory=lambda: deque(maxlen=10000))
 
 
 class Vehicle:
@@ -66,6 +75,9 @@ class Vehicle:
         ref_lon: float = -122.4194,
         ref_elev_m: float = 10.0,
     ):
+        self.observations = {}
+        self.last_bsm = None
+        self.last_failure = None
         self.vehicle_id = vehicle_id
         self.station_id = station_id
         if isinstance(technology, str):
@@ -103,7 +115,9 @@ class Vehicle:
         self.speed_mps = self.mobility_model.get_speed_mps(t_seconds)
         self.heading_deg = self.mobility_model.get_heading_deg(t_seconds)
         self.lat, self.lon, self.elev = cartesian_to_wgs84(
-            self.x, self.y, self.z,
+            self.x,
+            self.y,
+            self.z,
             ref_lat=self.ref_lat,
             ref_lon=self.ref_lon,
             ref_elev_m=self.ref_elev_m,
@@ -138,6 +152,9 @@ class Vehicle:
                 current_time_ms=now_ms,
             )
             self.stats.tx_bsm_count += 1
+            self.dsrc_stack.mac.dequeue_next_frame()
+            self.airtime_s = airtime_us / 1e6
+            self.message_count = bsm.msg_cnt
             return frame_bytes
         else:
             if self.cv2x_stack is None:
@@ -151,6 +168,8 @@ class Vehicle:
                 current_time_ms=now_ms,
             )
             self.stats.tx_bsm_count += 1
+            self.airtime_s = airtime_ms / 1000
+            self.message_count = bsm.msg_cnt
             return tx_unit
 
     def receive_frame(
@@ -165,11 +184,14 @@ class Vehicle:
         Returns decoded BSM dictionary if successful, or None if dropped.
         """
         now_ms = int(current_time_s * 1000.0)
+        self.last_failure = None
         try:
             if isinstance(frame, (bytes, WAVEFrame)):
                 if self.dsrc_stack is None:
                     return None
-                frame_bytes = frame.serialize(compute_fcs=True) if isinstance(frame, WAVEFrame) else frame
+                frame_bytes = (
+                    frame.serialize(compute_fcs=True) if isinstance(frame, WAVEFrame) else frame
+                )
                 bsm, header_info, cert = self.dsrc_stack.receive_frame(
                     frame_bytes, rx_power_dbm=rx_power_dbm, current_time_ms=now_ms
                 )
@@ -181,6 +203,7 @@ class Vehicle:
                 bsm, header_info, cert = self.cv2x_stack.receive_sidelink(
                     sci_bytes=frame.raw_sci_bytes,
                     tb_bytes=frame.raw_tb_bytes,
+                    current_subframe=now_ms,
                     rx_power_dbm=rx_power_dbm,
                     current_time_ms=now_ms,
                 )
@@ -189,6 +212,7 @@ class Vehicle:
             else:
                 return None
 
+            self.last_bsm = bsm
             self.stats.rx_bsm_count += 1
             # Record transmission latency if secMark is available
             cur_sec_mark = now_ms % 60000
@@ -196,7 +220,25 @@ class Vehicle:
             self.stats.rx_latencies_ms.append(float(latency_ms))
             return bsm_dict
 
-        except Exception as exc:
+        except (V2XError, ValueError) as exc:
             log.debug(f"Vehicle {self.vehicle_id} failed to process frame: {exc}")
-            self.stats.rx_security_failed += 1
+            if isinstance(exc, SecurityError):
+                self.stats.rx_security_failed += 1
+            if "sensitivity" in str(exc):
+                reason = "sensitivity"
+                self.stats.rx_dropped_snr += 1
+            elif isinstance(exc, ReplayDetectedError):
+                reason = "replay"
+            elif isinstance(exc, SignatureVerificationError):
+                reason = "signature"
+            elif isinstance(exc, CertificateChainError):
+                reason = "revoked" if "revoked" in str(exc) else "certificate"
+            elif isinstance(exc, SecurityError):
+                reason = "security"
+            elif isinstance(exc, CodecError):
+                reason = "codec"
+            else:
+                reason = "crc" if "crc" in str(exc).lower() else "frame"
+            self.last_failure = reason
+            self.stats.failures[reason] = self.stats.failures.get(reason, 0) + 1
             return None

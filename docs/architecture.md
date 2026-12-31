@@ -75,6 +75,8 @@ The simulator models two independent V2X protocol stacks interconnected by an in
 The Gateway operates at the boundary between DSRC and C-V2X:
 
 ### 3.1 Pipeline Stages
+The list below groups responsibilities by module. In the current simulator, inbound signature and certificate verification happen before duplicate cache insertion. The engine schedules radio completion, gateway queue wait and service, then egress completion. See the README for the fleet delivery denominator and timing model.
+
 1. **Receiver Demux (`receiver.py`)**: Ingests raw radio units, strips L1/L2 envelopes, and validates transport CRCs.
 2. **Validator (`validator.py`)**: Performs structural sanity checks, extracts the SPDU, decodes UPER BSM, and checks value boundaries.
 3. **Loop Prevention (`loop_prevention.py`)**:

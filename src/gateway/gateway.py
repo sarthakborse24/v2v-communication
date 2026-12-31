@@ -78,6 +78,8 @@ class V2XGateway:
         replay_window_ms: int = REPLAY_WINDOW_MS,
         warn_latency_threshold_ms: float = 5.0,
     ):
+        self.log_every_message = True
+        self.profile_ms = {}
         self.gateway_cert = gateway_cert
         self.gateway_private_key = gateway_private_key
         self.cert_store = cert_store
@@ -86,9 +88,7 @@ class V2XGateway:
         self.receiver = GatewayReceiver()
         self.validator = GatewayValidator(expected_psid=PSID.BSM)
         self.duplicate_handler = DuplicateHandler(window_seconds=dedup_window_seconds)
-        self.loop_prevention = LoopPreventionHandler(
-            gateway_cert_digest=gateway_cert.compute_digest8()
-        )
+        self.loop_prevention = LoopPreventionHandler(gateway_cert_digest=gateway_cert.compute_digest8())
         self.security_handler = GatewaySecurityHandler(
             gateway_cert=gateway_cert,
             gateway_private_key=gateway_private_key,
@@ -99,9 +99,15 @@ class V2XGateway:
             gateway_mac_address=gateway_mac,
             gateway_l2_id=gateway_l2_id,
         )
-        self.forwarder = GatewayForwarder(
-            warn_latency_threshold_ms=warn_latency_threshold_ms
-        )
+        self.forwarder = GatewayForwarder(warn_latency_threshold_ms=warn_latency_threshold_ms)
+
+    def _stage(self, label):
+        now = time.perf_counter()
+        if label is None:
+            self.profile_ms.clear()
+        else:
+            self.profile_ms[label] = (now - self._previous_stage) * 1000
+        self._previous_stage = now
 
     @property
     def metrics(self) -> GatewayMetrics:
@@ -128,6 +134,7 @@ class V2XGateway:
         now_ms = current_time_ms if current_time_ms is not None else int(time.time() * 1000)
         self.forwarder.metrics.ingress_dsrc_count += 1
 
+        self._stage(None)
         # 1. Ingress
         try:
             packet = self.receiver.receive_dsrc(frame_bytes, current_time_ms=now_ms)
@@ -136,6 +143,7 @@ class V2XGateway:
             log.warning(f"DSRC ingress parse failed: {exc}")
             raise ValidationError(f"DSRC ingress parse failed: {exc}") from exc
 
+        self._stage("parse")
         # 2. Validation
         try:
             spdu, bsm = self.validator.validate_ingress_spdu(packet)
@@ -152,6 +160,19 @@ class V2XGateway:
             log.warning(f"DSRC ingress gateway loop detected: {exc}")
             raise
 
+        self._stage("validate")
+        # Verify before recording sender state
+        try:
+            bsm_bytes, hdr, sender_cert = self.security_handler.process_inbound(
+                spdu=spdu,
+                current_time_ms=now_ms,
+            )
+        except SecurityError as exc:
+            self.forwarder.metrics.dropped_security += 1
+            log.warning(f"DSRC security verification failed: {exc}")
+            raise
+
+        self._stage("verify")
         # 4. Duplicate Detection (Checked for vehicle source_id and msg_cnt)
         try:
             self.duplicate_handler.check_and_record(
@@ -175,17 +196,7 @@ class V2XGateway:
             log.warning(f"DSRC ingress payload echo detected: {exc}")
             raise
 
-        # 5. Security Verification
-        try:
-            bsm_bytes, hdr, sender_cert = self.security_handler.process_inbound(
-                spdu=spdu,
-                current_time_ms=now_ms,
-            )
-        except SecurityError as exc:
-            self.forwarder.metrics.dropped_security += 1
-            log.warning(f"DSRC security verification failed: {exc}")
-            raise
-
+        self._stage("dedup_loop")
         # 6. Gateway Re-Signing
         re_signed_spdu = self.security_handler.prepare_outbound(
             bsm_bytes=bsm_bytes,
@@ -193,6 +204,7 @@ class V2XGateway:
             current_time_ms=now_ms,
         )
 
+        self._stage("sign")
         # 7. Translation: DSRC -> C-V2X
         try:
             sci, tb = self.translator.translate_dsrc_to_cv2x(
@@ -204,6 +216,7 @@ class V2XGateway:
             log.error(f"DSRC -> C-V2X translation error: {exc}")
             raise TranslationError(f"Translation failed: {exc}") from exc
 
+        self._stage("translate")
         # 8. Record egress digest for loop prevention
         payload_hash = hashlib.sha256(bsm_bytes).digest()
         self.loop_prevention.record_egress(payload_hash, current_time_s=now_ms / 1000.0)
@@ -225,10 +238,11 @@ class V2XGateway:
         )
         self.forwarder.enqueue_cv2x(tx_unit, latency_ms)
 
-        log.info(
-            f"Gateway successfully translated DSRC -> C-V2X in {latency_ms:.2f}ms: "
-            f"vehicle_id={bsm.vehicle_id.hex()} msg_cnt={bsm.msg_cnt}"
-        )
+        if self.log_every_message:
+            log.info(
+                f"Gateway successfully translated DSRC -> C-V2X in {latency_ms:.2f}ms: "
+                f"vehicle_id={bsm.vehicle_id.hex()} msg_cnt={bsm.msg_cnt}"
+            )
         return tx_unit
 
     def process_cv2x_to_dsrc(
@@ -252,6 +266,7 @@ class V2XGateway:
         now_ms = current_time_ms if current_time_ms is not None else int(time.time() * 1000)
         self.forwarder.metrics.ingress_cv2x_count += 1
 
+        self._stage(None)
         # 1. Ingress
         try:
             packet = self.receiver.receive_cv2x(
@@ -264,6 +279,7 @@ class V2XGateway:
             log.warning(f"C-V2X ingress parse failed: {exc}")
             raise ValidationError(f"C-V2X ingress parse failed: {exc}") from exc
 
+        self._stage("parse")
         # 2. Validation
         try:
             spdu, bsm = self.validator.validate_ingress_spdu(packet)
@@ -280,6 +296,19 @@ class V2XGateway:
             log.warning(f"C-V2X ingress gateway loop detected: {exc}")
             raise
 
+        self._stage("validate")
+        # Verify before recording sender state
+        try:
+            bsm_bytes, hdr, sender_cert = self.security_handler.process_inbound(
+                spdu=spdu,
+                current_time_ms=now_ms,
+            )
+        except SecurityError as exc:
+            self.forwarder.metrics.dropped_security += 1
+            log.warning(f"C-V2X security verification failed: {exc}")
+            raise
+
+        self._stage("verify")
         # 4. Duplicate Detection
         try:
             self.duplicate_handler.check_and_record(
@@ -303,17 +332,7 @@ class V2XGateway:
             log.warning(f"C-V2X ingress payload echo detected: {exc}")
             raise
 
-        # 5. Security Verification
-        try:
-            bsm_bytes, hdr, sender_cert = self.security_handler.process_inbound(
-                spdu=spdu,
-                current_time_ms=now_ms,
-            )
-        except SecurityError as exc:
-            self.forwarder.metrics.dropped_security += 1
-            log.warning(f"C-V2X security verification failed: {exc}")
-            raise
-
+        self._stage("dedup_loop")
         # 6. Gateway Re-Signing
         re_signed_spdu = self.security_handler.prepare_outbound(
             bsm_bytes=bsm_bytes,
@@ -321,6 +340,7 @@ class V2XGateway:
             current_time_ms=now_ms,
         )
 
+        self._stage("sign")
         # 7. Translation: C-V2X -> DSRC
         try:
             wave_frame, _ = self.translator.translate_cv2x_to_dsrc(
@@ -331,6 +351,7 @@ class V2XGateway:
             log.error(f"C-V2X -> DSRC translation error: {exc}")
             raise TranslationError(f"Translation failed: {exc}") from exc
 
+        self._stage("translate")
         # 8. Record egress digest for loop prevention
         payload_hash = hashlib.sha256(bsm_bytes).digest()
         self.loop_prevention.record_egress(payload_hash, current_time_s=now_ms / 1000.0)
@@ -343,10 +364,11 @@ class V2XGateway:
         )
         self.forwarder.enqueue_dsrc(wave_frame, latency_ms)
 
-        log.info(
-            f"Gateway successfully translated C-V2X -> DSRC in {latency_ms:.2f}ms: "
-            f"vehicle_id={bsm.vehicle_id.hex()} msg_cnt={bsm.msg_cnt}"
-        )
+        if self.log_every_message:
+            log.info(
+                f"Gateway successfully translated C-V2X -> DSRC in {latency_ms:.2f}ms: "
+                f"vehicle_id={bsm.vehicle_id.hex()} msg_cnt={bsm.msg_cnt}"
+            )
         return wave_frame
 
     # Convenience alias methods for simulation engine

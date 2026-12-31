@@ -52,6 +52,7 @@ def configure_logging(
         logger.add(
             log_dir / "v2x_gateway_{time:YYYYMMDD}.log",
             level="DEBUG",
+            serialize=True,
             format="{time:YYYY-MM-DD HH:mm:ss.SSS} | {level} | {extra[subsystem]} | {message}",
             rotation=rotation,
             retention=retention,
@@ -61,6 +62,7 @@ def configure_logging(
         logger.add(
             log_dir / "security_{time:YYYYMMDD}.log",
             level="DEBUG",
+            serialize=True,
             filter=lambda record: record["extra"].get("subsystem", "").startswith("security")
                                   or record["extra"].get("subsystem", "").startswith("gateway.security"),
             format="{time:YYYY-MM-DD HH:mm:ss.SSS} | {level} | {extra} | {message}",

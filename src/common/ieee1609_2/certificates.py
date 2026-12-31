@@ -9,7 +9,7 @@ Standards References:
 DEVIATIONS:
   - L3: Locally generated keys, not enrolled through USDOT SCMS.
   - L5: Explicit certificates implemented; ECQV implicit certificates stubbed.
-  - L7: CRL / revocation checking is stubbed; always returns NOT_REVOKED.
+  - L7: Revocation uses a local simulation list.
 """
 
 from __future__ import annotations
@@ -289,6 +289,7 @@ class CertificateStore:
         self.intermediate_cas: Dict[bytes, Certificate] = {}
         self.entity_certs: Dict[bytes, Certificate] = {}
         # Maps digest8 -> ec.EllipticCurvePrivateKey (for local signing)
+        self.revoked: set[bytes] = set()
         self.private_keys: Dict[bytes, ec.EllipticCurvePrivateKey] = {}
 
     def add_root_ca(self, cert: Certificate, private_key: Optional[ec.EllipticCurvePrivateKey] = None) -> bytes:
@@ -334,10 +335,10 @@ class CertificateStore:
     def check_revocation(self, cert: Certificate) -> str:
         """Check certificate revocation status.
 
-        DEVIATION L7: CRL checking is STUBBED. Always returns NOT_REVOKED.
+        DEVIATION L7: Local simulation list only.
         """
         # In a production system this would consult CRLs or an SCMS OCSP endpoint
-        return "NOT_REVOKED"
+        return "REVOKED" if cert.compute_digest8() in self.revoked else "NOT_REVOKED"
 
     def validate_chain(
         self,
@@ -350,7 +351,7 @@ class CertificateStore:
         Checks:
           1. Time validity (validityPeriod) against current_time_ms
           2. PSID permission (if expected_psid provided)
-          3. CRL revocation check (stubbed per L7)
+          3. CRL revocation check (local list per L7)
           4. Issuer signature on ToBeSignedCertificate
           5. Recursive chain validation up to an authorized Root CA
 

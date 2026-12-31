@@ -77,6 +77,7 @@ class CV2XStack:
             raise ValueError(f"Source L2 ID must be 3 bytes, got {len(source_l2_id)}")
 
         self.vehicle_name = vehicle_name
+        self.rng = None
         self.source_l2_id = source_l2_id
         self.cert_store = cert_store
 
@@ -147,6 +148,7 @@ class CV2XStack:
             current_subframe=current_subframe,
             dest_l2_id=V2X_BROADCAST_L2_ID,
             mcs_index=self.phy.default_mcs,
+            rng=self.rng,
         )
 
         # 4. PHY: Subframe airtime is 1.0 ms

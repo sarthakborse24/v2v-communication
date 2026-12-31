@@ -57,7 +57,7 @@ class CV2XCertificateManager:
 
         self._pseudonym_certs: List[Tuple[Certificate, ec.EllipticCurvePrivateKey]] = []
         for digest, cert in cert_store.entity_certs.items():
-            if vehicle_name in cert.to_be_signed.cert_id:
+            if cert.to_be_signed.cert_id.partition("-Pseudo-")[0] == vehicle_name:
                 priv = cert_store.get_private_key(digest)
                 if priv:
                     self._pseudonym_certs.append((cert, priv))
@@ -127,7 +127,7 @@ class CV2XSecurityHandler:
         include_full_cert: bool = False,
     ) -> Ieee1609Dot2Data:
         """Sign a BSM payload with the active pseudonym certificate."""
-        cert, priv = self.cert_manager.get_active_credentials()
+        cert, priv = self.cert_manager.get_active_credentials(current_time=generation_time_ms/1000 if generation_time_ms is not None else None)
         return sign_message(
             payload=bsm_bytes,
             signer_cert=cert,

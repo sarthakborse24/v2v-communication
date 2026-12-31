@@ -1,4 +1,4 @@
-# Highway V2V Scenario — 10 DSRC vehicles in a line, 200 m spread
+# Highway V2V Scenario — 10 DSRC vehicles across three lanes
 scenario: highway
 num_dsrc_vehicles: 10
 num_cv2x_vehicles: 0

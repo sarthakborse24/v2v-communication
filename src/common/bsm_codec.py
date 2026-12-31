@@ -18,6 +18,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from pathlib import Path
+from importlib.resources import files
 from typing import Any, Dict, Optional, Tuple
 import threading
 
@@ -53,7 +54,7 @@ from common.message_types import (
 
 _ASN1_DB: Optional[asn1tools.compiler.Specification] = None
 _ASN1_LOCK = threading.Lock()
-_ASN1_SCHEMA_PATH = Path(__file__).resolve().parents[2] / "asn1" / "BSM_PartI_Subset_v1.asn"
+_ASN1_SCHEMA_PATH = Path(str(files("asn1").joinpath("BSM_PartI_Subset_v1.asn")))
 
 
 def get_asn1_db() -> asn1tools.compiler.Specification:

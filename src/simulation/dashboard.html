@@ -1,0 +1,130 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>V2X / Traffic lab</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f3f5f8;color:#152538;font:14px "Segoe UI",sans-serif;font-variant-numeric:tabular-nums}
+header,main{max-width:1440px;margin:auto;padding:0 4%}header,nav,.line,.tools,.key{display:flex;align-items:center;gap:14px;flex-wrap:wrap}
+header{height:72px;justify-content:space-between}h1{font-size:19px;letter-spacing:-.7px;display:flex;align-items:center;gap:11px}h1 b{font-weight:500;color:#728196;border-left:1px solid #cbd3dc;padding-left:12px}svg{width:34px}
+section,form,article{background:white;border:1px solid #dfe4ea;border-radius:14px;overflow:hidden}form{display:flex;gap:16px;align-items:end;padding:16px;flex-wrap:wrap}
+label,.muted,small{font-size:12px;font-weight:500;color:#607189}label{flex:1;min-width:73px}label:first-child{flex:1.6;min-width:130px}
+input,select,button{font:inherit;font-weight:600;border:1px solid #d9e0e8;border-radius:7px;background:white;color:inherit;padding:9px 11px;min-width:0}
+label input,label select{display:block;margin-top:6px;font-size:13px;color:#1d3046;width:100%;height:38px}
+button,select,input[type=range],input[type=checkbox]{cursor:pointer}button:hover{background:#e9eff5}button:disabled{opacity:.5;cursor:default}
+#run{background:#116457;color:white;height:38px;padding:0 22px;border:0}#run:hover{background:#0a5247}
+.metrics,.bottom,.workspace{display:grid;grid-template-columns:repeat(4,1fr);gap:15px;margin:16px 0}
+article{padding:17px 20px}strong{display:block;font-size:28px;letter-spacing:-1px;margin:6px 0 1px}article:first-child strong{color:#087663}
+.workspace{grid-template-columns:minmax(0,2.35fr) minmax(280px,1fr)}.bottom{grid-template-columns:1fr 1fr}
+.line{justify-content:space-between;padding:17px 19px;font-weight:650}#map{background:#122336;position:relative;color:white}
+canvas{display:block;width:100%;height:310px}#chart{height:168px}#map .line{position:absolute;top:0;width:100%;pointer-events:none}#map small{color:#cad7e8}
+.key{font-weight:400;font-size:12px;color:#ccdbea}i{display:inline-block;width:9px;height:9px;border-radius:3px;background:var(--color);margin-right:5px}
+nav{padding:13px 16px;background:white;color:#203449}nav input{flex:1;min-width:60px;accent-color:#087663;padding:0}nav button,nav select,#export{font-size:12px}
+#status{color:#126453;background:#dcf3ea;padding:6px 11px;border-radius:20px;font-size:12px;font-weight:600}
+#feed{font-size:12px;overflow:auto}table{border-collapse:collapse;width:100%;text-align:left}td,th{padding:10px 14px;border-top:1px solid #eef1f5;white-space:nowrap}th{color:#647389;font-weight:500}.fail{color:#b1452c}.good{color:#087663}
+#loss{padding:0 20px 18px;max-height:200px;overflow:auto}#loss div{margin:7px 0;font-size:12px}#loss span{float:right}progress{display:block;width:100%;height:8px;accent-color:#637eb2}
+#detail{padding:0 16px 13px;background:white;color:#53657b;font-size:12px}footer{color:#687b93;font-size:12px;padding:4px 0 24px}
+@media(max-width:990px){.workspace{grid-template-columns:1fr}form label{flex-basis:20%}.metrics{grid-template-columns:1fr 1fr}.bottom{grid-template-columns:1fr}}
+@media(max-width:560px){header{height:auto;padding:12px 4%}h1{font-size:16px;margin:0}header .tools{gap:6px}article{padding:12px}strong{font-size:23px}form{gap:9px}.metrics{gap:9px}form label{flex-basis:29%}.key{gap:8px}nav{gap:7px}#map .line{gap:6px}nav input{order:5;flex-basis:100%}}
+</style>
+<header><h1><svg viewBox="0 0 36 36" fill="none"><rect width="36" height="36" fill="#116457" rx="10"/><path d="m7 11 6 15 6-15 7 15m-6-8h9" stroke="white" stroke-width="2.8" stroke-linejoin="round"/></svg>V2X <b>Traffic lab</b></h1><div class="tools"><span id="status">Ready</span><button id="export" disabled>↓ Export JSON</button></div></header>
+<main><form id="settings">
+<label>Scenario<select id="scenario"><option value="highway">Highway</option><option value="intersection">Intersection</option><option value="congestion">Congestion</option><option value="braking">Braking</option><option value="outage">Gateway outage</option></select></label>
+<label>Vehicles<input id="vehicles" type="number" min="2" max="60" value="12" required></label>
+<label>DSRC %<input id="share" type="number" min="0" max="100" value="50" required></label>
+<label>Seconds<input id="duration" type="number" min="1" max="60" value="10" required></label>
+<label>Seed<input id="seed" type="number" min="0" max="2147483647" value="42" required></label>
+<label>Gateway<select id="gateway"><option>On</option><option>Off</option></select></label>
+<label>Interference<select id="interference"><option>On</option><option>Off</option></select></label>
+<button id="run">▶ Run simulation</button></form>
+<div class="metrics">
+<article><small>Fleet delivery ratio</small><strong id="pdr">—</strong><small id="accepted">All receiver opportunities</small></article>
+<article><small>Decoded packets</small><strong id="ok">—</strong><small id="cross">Across both technologies</small></article>
+<article><small>Mean delivery time</small><strong id="delay">—</strong><small>Simulated, successful only</small></article>
+<article><small>Gateway forwards</small><strong id="forwarded">—</strong><small id="tx">Original broadcasts</small></article>
+</div>
+<div class="workspace"><section id="map">
+<div class="line"><span id="name">Road view</span><div class="key"><span><i style="--color:#61bbff"></i>DSRC</span><span><i style="--color:#ffb056"></i>C-V2X</span><span><i style="--color:#53dfc2"></i>Gateway</span></div></div>
+<canvas id="road" aria-label="Vehicle and gateway positions"></canvas>
+<nav><button id="play">Pause</button><button id="reset">↺ Reset</button><input type="range" id="seek" min="0" value="0" max="0" step="any" aria-label="Simulation time"><span id="clock">0.00 s</span><select id="rate" aria-label="Playback speed"><option>0.25×</option><option>0.5×</option><option selected>1×</option><option>2×</option><option>5×</option></select></nav>
+<div id="detail">Select a vehicle to inspect its position, speed and radio.</div></section>
+<section><div class="line">Recent packets <small>Sample</small></div><div id="feed"></div></section></div>
+<div class="bottom"><section><div class="line">Delivery over time <small>Cumulative PDR</small></div><canvas id="chart"></canvas></section><section><div class="line">Why delivery failed <small id="lost"></small></div><div id="loss"></div></section></div>
+<footer>Each broadcast has one opportunity per other vehicle. Unreachable peers count as losses. Road lanes are spaced for readability. Playback controls affect the view while computation continues.</footer>
+</main>
+<script>
+const $=id=>document.getElementById(id),set=(id,x)=>$(id).textContent=x,recording=/*RECORDING*/null;
+let frames=[],meta,playing=true,at=0,last=0,idx=-1,coords=[],selected=-1,loading=false;
+const fmt=x=>x.toLocaleString('en-US'),human=x=>x.replaceAll('_',' '),pct=f=>f.attempts?100*f.ok/f.attempts:0;
+function canvas(id){let el=$(id),w=el.clientWidth,h=el.clientHeight,d=devicePixelRatio;el.width=w*d;el.height=h*d;let c=el.getContext('2d');c.scale(d,d);return [c,w,h]}
+function line(c,points,color,width=1){c.strokeStyle=color;c.lineWidth=width;c.beginPath();points.forEach(([x,y],i)=>i?c.lineTo(x,y):c.moveTo(x,y));c.stroke()}
+function road(f){
+ const [c,w,h]=canvas('road');c.fillStyle='#162a40';c.fillRect(0,0,w,h);
+ for(let x=0;x<w;x+=28)for(let y=0;y<h;y+=28){c.fillStyle='#253c52';c.fillRect(x,y,1.5,1.5)}
+ if(!f)return;
+ const urban=meta.settings.scenario==='intersection',cx=w/2,cy=h*.54;
+ const xx=f.positions.map(p=>p[0]),lo=Math.min(...xx,meta.origin[0])-34,hi=Math.max(...xx,meta.origin[0])+34;
+ const scale=urban?Math.min(w-34,h-100)/(2*Math.max(60,...f.positions.map(p=>Math.max(Math.abs(p[0]),Math.abs(p[1]))))):w/(hi-lo);
+ const map=(x,y)=>urban?[cx+x*scale,cy-y*scale]:[(x-lo)*scale,cy+(4-y)*9];
+ const gw=map(...meta.origin),on=meta.settings.gateway&&!(meta.settings.scenario==='outage'&&f.time>=meta.settings.duration/3&&f.time<2*meta.settings.duration/3);
+ function street(){c.fillStyle='#31465c';const b=urban?24:55;c.fillRect(-w,-b,2*w,b*2);for(let y of [-b,b])line(c,[[-w,y],[w,y]],'#8497ac',2);
+ c.setLineDash([12,12]);for(let y of urban?[0]:[-18,18])line(c,[[-w,y],[w,y]],'#91a1b5');c.setLineDash([])}
+ c.save();c.translate(cx,cy);street();if(urban){c.rotate(Math.PI/2);street()}c.restore();
+ if(on){c.fillStyle='#43dfbb13';c.strokeStyle='#52d8bc68';c.beginPath();c.arc(...gw,meta.radius*scale,0,Math.PI*2);c.fill();c.stroke()}
+ coords=f.positions.map(([x,y,s,a])=>{let p=map(x,y);if(urban){p[0]-=Math.cos(a*Math.PI/180)*9;p[1]-=Math.sin(a*Math.PI/180)*9}return p});
+ for(let [a,b,reason,via] of f.events.slice(0,4)){
+ if(reason==='no_route'||reason==='outage'||reason==='gateway_range')continue;
+ let p=coords[meta.fleet.findIndex(v=>v[0]===a)],q=coords[meta.fleet.findIndex(v=>v[0]===b)];
+ c.setLineDash(reason==='decoded'?[]:[5,5]);line(c,via?(reason.startsWith('ingress')?[p,gw]:[p,gw,q]):[p,q],reason==='decoded'?'#62f3caab':'#ff886caa',1.6);c.setLineDash([])}
+ c.fillStyle=on?'#53dfc2':'#8497ac';c.beginPath();c.arc(...gw,6,0,Math.PI*2);c.fill();c.font='11px Segoe UI';c.fillText(on?'RSU':'Offline',gw[0]+9,gw[1]+4);
+ coords.forEach(([x,y],i)=>{c.save();c.translate(x,y);c.rotate((f.positions[i][3]-90)*Math.PI/180);
+ const size=urban?.63:Math.min(1,Math.max(.45,w/meta.fleet.length/27));c.scale(size,size);
+ c.fillStyle=meta.fleet[i][1]==='DSRC'?'#61bbff':'#ffb056';c.beginPath();c.roundRect(-13,-7,26,14,4);c.fill();
+ if(selected===i){c.strokeStyle='white';c.lineWidth=3;c.stroke()}c.fillStyle='#1b3449';c.fillRect(3,-5,4,10);c.fillRect(-9,-5,3,10);c.fillStyle='#fff';c.fillRect(11,-5,2,3);c.fillRect(11,2,2,3);c.restore();
+ if(!urban&&meta.fleet.length<=18){c.fillStyle='#d3deec';c.textAlign='center';c.fillText(String(i+1).padStart(2,'0'),x,y-10)}});
+ if(selected>=0){let [x,y,s]=f.positions[selected];set('detail',meta.fleet[selected].join(' · ')+' · '+x+' m east, '+y+' m north · '+(s*3.6).toFixed(1)+' km/h')}
+}
+function draw(i){
+ idx=i;let f=frames[i];road(f);if(!f)return;
+ set('pdr',f.attempts?pct(f).toFixed(1)+'%':'—');set('accepted',fmt(f.attempts)+' opportunities');set('ok',fmt(f.ok));set('cross',fmt(f.cross)+' via gateway');set('delay',f.ok?f.delay.toFixed(2)+' ms':'—');set('forwarded',fmt(f.forwarded));set('tx',fmt(f.tx)+' broadcasts');
+ set('lost',fmt(f.attempts-f.ok)+' total');
+ $('loss').innerHTML=Object.entries(f.failures).sort((a,b)=>b[1]-a[1]).map(([k,v])=>'<div>'+human(k)+'<span>'+fmt(v)+'</span><progress max="'+(f.attempts-f.ok)+'" value="'+v+'"></progress></div>').join('')||'No losses recorded';
+ $('feed').innerHTML='<table><tr><th>Time (s)</th><th>From → To</th><th>Outcome</th></tr>'+f.events.map(([a,b,r,v,l,d,t])=>'<tr title="'+d+' m · '+(v?'cross':'direct')+'"><td>'+t.toFixed(3)+'</td><td>'+a.slice(4)+' → '+b.slice(4)+'</td><td class="'+(r==='decoded'?'good':'fail')+'">'+(r==='decoded'?l.toFixed(2)+' ms':human(r))+'</td></tr>').join('')+'</table>';
+ let [c,w,h]=canvas('chart');c.font='11px Segoe UI';c.fillStyle='#607189';
+ for(let k of [0,25,50,75,100]){let y=h-30-(h-42)*k/100;line(c,[[51,y],[w-20,y]],'#e1e8ee');c.fillText(k+'%',12,y+4)}
+ let end=Math.max(meta.settings.duration,frames.at(-1).time);line(c,frames.slice(0,i+1).filter(x=>x.attempts).map(x=>[51+x.time/end*(w-71),h-30-pct(x)/100*(h-42)]),'#118575',2.5);
+ c.fillText('0 s',51,h-10);c.fillText(end.toFixed(1)+' s',w-56,h-10)
+}
+function accept(x){
+ if(x.error)throw Error(x.error);
+ if(x.settings){meta=x;set('name',x.settings.scenario.toUpperCase()+'  /  '+x.fleet.length+' vehicles');return}
+ frames.push(x);$('seek').max=x.time;if(x.done)$('export').disabled=false;
+}
+function loop(t){
+ if(frames.length){
+ let end=frames.at(-1).time;
+ if(playing)at=Math.min(end,at+Math.min(.1,(t-last)/1000)*parseFloat($('rate').value));
+ let i=frames.findLastIndex(x=>x.time<=at+1e-6);if(i!==idx)draw(i);
+ if(at>=end&&frames.at(-1).done)playing=false;
+ $('seek').value=at;set('clock',at.toFixed(2)+' s');set('play',playing?'Pause':at>=end?'Replay':'Play');
+ if(loading||frames.at(-1).done)set('status',loading?'Computing':playing?'Playing':at>=end?'Complete':'Paused')
+ }last=t;requestAnimationFrame(loop)
+}
+$('play').onclick=()=>{if(!frames.length)return;if(at>=frames.at(-1).time&&!loading)at=0;playing=!playing};
+$('seek').oninput=e=>{at=+e.target.value;playing=false};
+$('reset').onclick=()=>{playing=false;at=0};
+$('road').onclick=e=>{selected=coords.findIndex(([x,y])=>Math.hypot(x-e.offsetX,y-e.offsetY)<16);if(selected<0)set('detail','Select a vehicle to inspect its position, speed and radio.');idx=-1};
+$('export').onclick=()=>{let a=document.createElement('a');a.href=URL.createObjectURL(new Blob([JSON.stringify([meta,...frames])],{type:'application/json'}));a.download='v2x-'+meta.settings.scenario+'.json';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1000)};
+$('settings').onsubmit=async e=>{
+ e.preventDefault();if(loading)return;
+ let options={scenario:$('scenario').value};for(let k of ['vehicles','duration','share','seed'])options[k]=+$(k).value;
+ for(let k of ['gateway','interference'])options[k]=$(k).value==='On';
+ loading=true;frames=[];selected=idx=-1;at=0;playing=true;$('export').disabled=true;$('run').disabled=true;set('status','Starting');set('detail','Select a vehicle to inspect its position, speed and radio.');
+ try{let res=await fetch('/run',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(options)});
+ if(!res.ok)throw Error(res.status===409?'Another run is active':'Cannot start run');
+ let buf='';for await(let part of res.body.pipeThrough(new TextDecoderStream())){let lines=(buf+part).split('\n');buf=lines.pop();for(let l of lines)accept(JSON.parse(l))}
+ if(!frames.at(-1)?.done)throw Error('Incomplete simulation')
+ }catch(err){set('status',err.message);playing=false}finally{loading=false;$('run').disabled=false}
+};
+window.onresize=()=>draw(idx);road();requestAnimationFrame(loop);
+if(recording){$('settings').hidden=true;$('settings').style.display='none';recording.forEach(accept);at=frames.at(-1).time;playing=false}
+else $('settings').requestSubmit();
+</script></html>

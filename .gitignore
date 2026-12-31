@@ -41,6 +41,8 @@ htmlcov/
 .nox/
 
 # Logs and Simulation Results
+results/**/runs/
+results/runs/
 results/logs/
 results/*.png
 results/*.csv

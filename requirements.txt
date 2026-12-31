@@ -1,5 +1,5 @@
 # V2X Gateway Simulator — Python Dependencies
-# Pinned for reproducibility on Windows / Python 3.11+
+# Compatible ranges for Python 3.11+. Tested Windows 3.12 versions in requirements-win-py312.lock
 # Install: pip install -r requirements.txt
 
 # --- Cryptography ---
